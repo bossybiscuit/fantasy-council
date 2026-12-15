@@ -7,6 +7,7 @@ import {
 import type { ScoringCategory } from "@/types/database";
 import { gradeSurvivorPicks } from "@/lib/survivor-pool";
 import { gradeTopThree } from "@/lib/season-predictions";
+import { gradeFinalePicks } from "@/lib/finale";
 
 interface ScoringInput {
   league_id: string;
@@ -28,6 +29,8 @@ interface ScoringInput {
   winner_player: string | null;
   fifth_place_player?: string | null;
   fourth_place_player?: string | null;
+  final_placements?: { player_id: string; position: number }[];
+  final_challenge_winner?: string | null;
 }
 
 type ScoringEventInput = {
@@ -257,30 +260,16 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // Finale prediction resolution (5th/4th place allocations + final 3 + winner picks)
+  // Finale prediction resolution (placement chart, winner vote, final challenge)
   if (body.is_final_three) {
-    const { data: finalePicks } = await supabase
-      .from("finale_predictions")
-      .select("*")
-      .eq("league_id", league_id)
-      .eq("episode_id", episode_id);
-
-    for (const pick of finalePicks || []) {
-      let earned = 0;
-      if (pick.pick_type === "fifth_place" && body.fifth_place_player) {
-        if (pick.player_id === body.fifth_place_player) earned = pick.points_allocated;
-      } else if (pick.pick_type === "fourth_place" && body.fourth_place_player) {
-        if (pick.player_id === body.fourth_place_player) earned = pick.points_allocated;
-      } else if (pick.pick_type === "final_three") {
-        if (body.final_three_players.includes(pick.player_id)) earned = 2;
-      } else if (pick.pick_type === "winner") {
-        if (body.winner_player && pick.player_id === body.winner_player) earned = 5;
-      }
-      await supabase
-        .from("finale_predictions")
-        .update({ points_earned: earned })
-        .eq("id", pick.id);
-    }
+    await gradeFinalePicks(createServiceClient(), league, episode_id, {
+      placements: body.final_placements || [],
+      winner_player: body.winner_player,
+      final_challenge_winner: body.final_challenge_winner || null,
+      fifth_place_player: body.fifth_place_player,
+      fourth_place_player: body.fourth_place_player,
+      final_three_players: body.final_three_players,
+    });
   }
 
   // Auto-grade this league's Top 3 season predictions once the Final Three is known

@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import PageHeader from "@/components/ui/PageHeader";
 import { DEFAULT_SCORING } from "@/lib/scoring";
+import { ordinal } from "@/lib/finale";
 import type { Season, Episode, Player } from "@/types/database";
 
 interface ScoringEvent {
@@ -44,6 +45,11 @@ export default function AdminScoringForm({
     if (a.is_active !== b.is_active) return a.is_active ? -1 : 1;
     return a.name.localeCompare(b.name);
   });
+
+  // Everyone who made the finale: still in the game, plus anyone already placed there
+  const finalePlayers = allSeasonPlayers.filter(
+    (p) => p.is_active || Object.values(finalPlacements).includes(p.id)
+  );
 
   const selectedEpisode = episodes.find((e) => e.id === selectedEpisodeId);
   const selectedSeason = seasons.find((s) => s.id === selectedSeasonId);
@@ -112,6 +118,21 @@ export default function AdminScoringForm({
   const [winnerPlayer, setWinnerPlayer] = useState("");
   const [fifthPlacePlayer, setFifthPlacePlayer] = useState("");
   const [fourthPlacePlayer, setFourthPlacePlayer] = useState("");
+  // Finale finish order: position (1 = winner) → player id
+  const [finalPlacements, setFinalPlacements] = useState<Record<number, string>>({});
+  const [finalChallengeWinner, setFinalChallengeWinner] = useState("");
+
+  function setPlacement(position: number, playerId: string) {
+    setFinalPlacements((prev) => {
+      const next = { ...prev };
+      for (const [pos, pid] of Object.entries(next)) {
+        if (pid === playerId) delete next[Number(pos)];
+      }
+      if (playerId) next[position] = playerId;
+      else delete next[position];
+      return next;
+    });
+  }
 
   function clearForm() {
     setFoundIdolPlayer("");
@@ -229,9 +250,15 @@ export default function AdminScoringForm({
         is_merge: isMerge,
         is_final_three: isFinalThree,
         final_three_players: finalThreePlayers,
-        winner_player: winnerPlayer || null,
-        fifth_place_player: fifthPlacePlayer || null,
-        fourth_place_player: fourthPlacePlayer || null,
+        winner_player: winnerPlayer || finalPlacements[1] || null,
+        // The placement chart fills these in; the old fields stay as a fallback
+        fifth_place_player: finalPlacements[5] || fifthPlacePlayer || null,
+        fourth_place_player: finalPlacements[4] || fourthPlacePlayer || null,
+        final_placements: Object.entries(finalPlacements).map(([position, player_id]) => ({
+          player_id,
+          position: Number(position),
+        })),
+        final_challenge_winner: finalChallengeWinner || null,
       }),
     });
 
@@ -722,25 +749,47 @@ export default function AdminScoringForm({
             </div>
           </div>
 
-          {/* Finale placement (5th + 4th place) — only when Final Three toggle is on */}
+          {/* Finale placement chart — only when the Final Three toggle is on */}
           {isFinalThree && (
             <div className="card border border-accent-gold/30 bg-accent-gold/5">
-              <h3 className="font-medium text-text-primary mb-1">Finale Placement</h3>
+              <h3 className="font-medium text-text-primary mb-1">Finale Placements</h3>
               <p className="text-xs text-text-muted mb-3">
-                Resolves finale 5th/4th place predictions. Optional but required for prediction scoring.
+                Rank everyone who made the finale, 1st through {ordinal(finalePlayers.length)}. This
+                grades the placement charts and fills 5th/4th place automatically.
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                {finalePlayers.map((_, i) => {
+                  const position = i + 1;
+                  return (
+                    <div key={position} className="flex items-center gap-3">
+                      <span
+                        className={`w-12 shrink-0 text-sm font-bold ${
+                          position === 1 ? "text-accent-gold" : "text-text-muted"
+                        }`}
+                      >
+                        {ordinal(position)}
+                      </span>
+                      <select
+                        className="input text-sm flex-1"
+                        value={finalPlacements[position] || ""}
+                        onChange={(e) => setPlacement(position, e.target.value)}
+                      >
+                        <option value="">— Select —</option>
+                        {finalePlayers.map((p) => (
+                          <option key={p.id} value={p.id}>{p.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="mt-4 pt-4 border-t border-accent-gold/20">
                 <SingleSelect
-                  label="5th Place"
-                  players={allSeasonPlayers}
-                  value={fifthPlacePlayer}
-                  onChange={setFifthPlacePlayer}
-                />
-                <SingleSelect
-                  label="4th Place"
-                  players={allSeasonPlayers}
-                  value={fourthPlacePlayer}
-                  onChange={setFourthPlacePlayer}
+                  label="Final Immunity Challenge Winner"
+                  players={finalePlayers}
+                  value={finalChallengeWinner}
+                  onChange={setFinalChallengeWinner}
                 />
               </div>
             </div>

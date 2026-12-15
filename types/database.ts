@@ -449,6 +449,7 @@ export type Database = {
           created_at?: string;
         };
         Update: {
+          position?: number | null;
           points_allocated?: number;
           points_earned?: number;
           locked_at?: string | null;
@@ -585,8 +586,9 @@ export type Database = {
           league_id: string;
           episode_id: string;
           team_id: string;
-          pick_type: "fifth_place" | "fourth_place" | "final_three" | "winner";
+          pick_type: "fifth_place" | "fourth_place" | "final_three" | "winner" | "placement" | "final_challenge";
           player_id: string;
+          position: number | null;
           points_allocated: number;
           points_earned: number;
           locked_at: string | null;
@@ -597,8 +599,9 @@ export type Database = {
           league_id: string;
           episode_id: string;
           team_id: string;
-          pick_type: "fifth_place" | "fourth_place" | "final_three" | "winner";
+          pick_type: "fifth_place" | "fourth_place" | "final_three" | "winner" | "placement" | "final_challenge";
           player_id: string;
+          position?: number | null;
           points_allocated?: number;
           points_earned?: number;
           locked_at?: string | null;

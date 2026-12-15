@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
+import type { Database } from "@/types/database";
 
-type Allocation = { player_id: string; points_allocated: number };
 type Body = {
   league_id: string;
   episode_id: string;
-  fifth_place: Allocation[]; // total 10 pts
-  fourth_place: Allocation[]; // total 10 pts
-  final_three: string[]; // up to 3 player_ids
-  winner: string | null; // single player_id
+  /** Placement chart: position 1 = winner, then 2nd, 3rd, ... */
+  placements?: { player_id: string; position: number }[];
+  winner?: string | null;
+  final_challenge?: string | null;
 };
 
 export async function POST(request: NextRequest) {
@@ -46,20 +46,17 @@ export async function POST(request: NextRequest) {
     .single();
   if (!team) return NextResponse.json({ error: "No team found" }, { status: 403 });
 
-  // Validate allocation totals
-  const fifthTotal = (body.fifth_place || []).reduce((s, a) => s + a.points_allocated, 0);
-  const fourthTotal = (body.fourth_place || []).reduce((s, a) => s + a.points_allocated, 0);
-  if (body.fifth_place?.length > 0 && fifthTotal !== 10) {
-    return NextResponse.json({ error: "5th place must total 10 points" }, { status: 400 });
-  }
-  if (body.fourth_place?.length > 0 && fourthTotal !== 10) {
-    return NextResponse.json({ error: "4th place must total 10 points" }, { status: 400 });
-  }
-  if (body.final_three && body.final_three.length > 3) {
-    return NextResponse.json({ error: "Final 3 can have at most 3 picks" }, { status: 400 });
+  const placements = (body.placements || []).filter((p) => p.player_id && p.position > 0);
+  const positions = new Set(placements.map((p) => p.position));
+  const pickedPlayers = new Set(placements.map((p) => p.player_id));
+  if (positions.size !== placements.length || pickedPlayers.size !== placements.length) {
+    return NextResponse.json(
+      { error: "Each castaway and each placement can only be used once" },
+      { status: 400 }
+    );
   }
 
-  // Replace existing finale_predictions for this team + episode
+  // Replace this team's finale picks for the episode
   await db
     .from("finale_predictions")
     .delete()
@@ -67,55 +64,28 @@ export async function POST(request: NextRequest) {
     .eq("episode_id", body.episode_id)
     .eq("team_id", team.id);
 
-  const rows: any[] = [];
   const now = new Date().toISOString();
-  for (const a of body.fifth_place || []) {
-    if (a.points_allocated > 0) {
-      rows.push({
-        league_id: body.league_id,
-        episode_id: body.episode_id,
-        team_id: team.id,
-        pick_type: "fifth_place",
-        player_id: a.player_id,
-        points_allocated: a.points_allocated,
-        locked_at: now,
-      });
-    }
-  }
-  for (const a of body.fourth_place || []) {
-    if (a.points_allocated > 0) {
-      rows.push({
-        league_id: body.league_id,
-        episode_id: body.episode_id,
-        team_id: team.id,
-        pick_type: "fourth_place",
-        player_id: a.player_id,
-        points_allocated: a.points_allocated,
-        locked_at: now,
-      });
-    }
-  }
-  for (const pid of body.final_three || []) {
-    rows.push({
-      league_id: body.league_id,
-      episode_id: body.episode_id,
-      team_id: team.id,
-      pick_type: "final_three",
-      player_id: pid,
-      points_allocated: 0,
-      locked_at: now,
-    });
-  }
+  const base = {
+    league_id: body.league_id,
+    episode_id: body.episode_id,
+    team_id: team.id,
+    points_allocated: 0,
+    locked_at: now,
+  };
+
+  type Row = Database["public"]["Tables"]["finale_predictions"]["Insert"];
+  const rows: Row[] = placements.map((p) => ({
+    ...base,
+    pick_type: "placement",
+    player_id: p.player_id,
+    position: p.position,
+  }));
+
   if (body.winner) {
-    rows.push({
-      league_id: body.league_id,
-      episode_id: body.episode_id,
-      team_id: team.id,
-      pick_type: "winner",
-      player_id: body.winner,
-      points_allocated: 0,
-      locked_at: now,
-    });
+    rows.push({ ...base, pick_type: "winner", player_id: body.winner });
+  }
+  if (body.final_challenge) {
+    rows.push({ ...base, pick_type: "final_challenge", player_id: body.final_challenge });
   }
 
   if (rows.length > 0) {

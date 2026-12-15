@@ -1,3 +1,4 @@
+import { ordinal } from "@/lib/finale";
 // Shared component — no server-only imports. Safe to use from both server and client components.
 
 export function LeagueWideTable({
@@ -22,10 +23,9 @@ export function LeagueWideTable({
           <thead>
             <tr className="border-b border-border">
               <th className="text-left py-3 px-4 text-text-muted font-medium">Team</th>
-              <th className="text-left py-3 px-4 text-text-muted font-medium">5th Place</th>
-              <th className="text-left py-3 px-4 text-text-muted font-medium">4th Place</th>
-              <th className="text-left py-3 px-4 text-text-muted font-medium">Final 3</th>
+              <th className="text-left py-3 px-4 text-text-muted font-medium">Placement Chart</th>
               <th className="text-left py-3 px-4 text-text-muted font-medium">Winner</th>
+              <th className="text-left py-3 px-4 text-text-muted font-medium">Final Challenge</th>
               {isScored && (
                 <th className="text-right py-3 px-4 text-text-muted font-medium">Pts</th>
               )}
@@ -35,20 +35,19 @@ export function LeagueWideTable({
             {teams.map((team) => {
               const picks: any[] = finalePicksByTeam?.get(team.id) || [];
               const titlePick = titlePickByTeam.get(team.id);
-              const fifth = picks.filter((p) => p.pick_type === "fifth_place");
-              const fourth = picks.filter((p) => p.pick_type === "fourth_place");
-              const finalThree = picks.filter((p) => p.pick_type === "final_three");
+              const placements = picks
+                .filter((p) => p.pick_type === "placement")
+                .sort((a, b) => (a.position || 0) - (b.position || 0));
               const winner = picks.find((p) => p.pick_type === "winner");
+              const challenge = picks.find((p) => p.pick_type === "final_challenge");
               const totalEarned = picks.reduce((s, p) => s + (p.points_earned || 0), 0);
 
-              const fmtAlloc = (arr: any[]) =>
+              const fmtPlacements = (arr: any[]) =>
                 arr.length === 0
                   ? null
-                  : arr.map((p) => `${(p.players as any)?.name ?? "?"} (${p.points_allocated}pt)`).join(" · ");
-              const fmtList = (arr: any[]) =>
-                arr.length === 0
-                  ? null
-                  : arr.map((p) => (p.players as any)?.name ?? "?").join(", ");
+                  : arr
+                      .map((p) => `${ordinal(p.position || 0)} ${(p.players as any)?.name ?? "?"}`)
+                      .join(" · ");
               const dash = <span className="italic text-text-muted/50">—</span>;
               const hasSubmitted = picks.length > 0;
 
@@ -59,16 +58,13 @@ export function LeagueWideTable({
                       {team.name}
                     </td>
                     <td className="py-3 px-4 text-text-muted text-xs align-top">
-                      {fmtAlloc(fifth) ?? (hasSubmitted ? dash : <span className="text-amber-500 italic">⚠ No prediction submitted</span>)}
-                    </td>
-                    <td className="py-3 px-4 text-text-muted text-xs align-top">
-                      {fmtAlloc(fourth) ?? dash}
-                    </td>
-                    <td className="py-3 px-4 text-text-muted text-xs align-top">
-                      {fmtList(finalThree) ?? dash}
+                      {fmtPlacements(placements) ?? (hasSubmitted ? dash : <span className="text-amber-500 italic">⚠ No prediction submitted</span>)}
                     </td>
                     <td className="py-3 px-4 text-text-muted text-xs align-top">
                       {winner ? (winner.players as any)?.name ?? "?" : dash}
+                    </td>
+                    <td className="py-3 px-4 text-text-muted text-xs align-top">
+                      {challenge ? (challenge.players as any)?.name ?? "?" : dash}
                     </td>
                     {isScored && (
                       <td className="py-3 px-4 text-right text-xs font-semibold align-top">

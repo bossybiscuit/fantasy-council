@@ -3,10 +3,12 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Player, Prediction } from "@/types/database";
+import { FINALE_DEFAULTS, ordinal } from "@/lib/finale";
 
 interface FinalePick {
-  pick_type: "fifth_place" | "fourth_place" | "final_three" | "winner";
+  pick_type: "fifth_place" | "fourth_place" | "final_three" | "winner" | "placement" | "final_challenge";
   player_id: string;
+  position?: number | null;
   points_allocated: number;
 }
 
@@ -19,6 +21,9 @@ interface PredictionsFormProps {
   existingTitlePickPlayerId: string | null;
   isFinale?: boolean;
   existingFinalePicks?: FinalePick[];
+  placementPoints?: number;
+  winnerPoints?: number;
+  finalChallengePoints?: number;
 }
 
 export default function PredictionsForm({
@@ -30,6 +35,9 @@ export default function PredictionsForm({
   existingTitlePickPlayerId,
   isFinale = false,
   existingFinalePicks = [],
+  placementPoints = FINALE_DEFAULTS.FINALE_PLACEMENT_POINTS,
+  winnerPoints = FINALE_DEFAULTS.FINALE_WINNER_POINTS,
+  finalChallengePoints = FINALE_DEFAULTS.FINAL_CHALLENGE_POINTS,
 }: PredictionsFormProps) {
   const router = useRouter();
 
@@ -50,42 +58,32 @@ export default function PredictionsForm({
   const remaining = 10 - totalAllocated;
 
   // Finale state (only used when isFinale)
-  const initialFifth: Record<string, number> = {};
-  const initialFourth: Record<string, number> = {};
-  const initialFinalThree: string[] = [];
+  const initialPlacements: Record<number, string> = {};
   let initialWinner = "";
+  let initialChallenge = "";
   for (const fp of existingFinalePicks) {
-    if (fp.pick_type === "fifth_place") initialFifth[fp.player_id] = fp.points_allocated;
-    else if (fp.pick_type === "fourth_place") initialFourth[fp.player_id] = fp.points_allocated;
-    else if (fp.pick_type === "final_three") initialFinalThree.push(fp.player_id);
+    if (fp.pick_type === "placement" && fp.position) initialPlacements[fp.position] = fp.player_id;
     else if (fp.pick_type === "winner") initialWinner = fp.player_id;
+    else if (fp.pick_type === "final_challenge") initialChallenge = fp.player_id;
   }
-  const [fifthAlloc, setFifthAlloc] = useState<Record<string, number>>(initialFifth);
-  const [fourthAlloc, setFourthAlloc] = useState<Record<string, number>>(initialFourth);
-  const [finalThree, setFinalThree] = useState<string[]>(initialFinalThree);
+  const [placements, setPlacements] = useState<Record<number, string>>(initialPlacements);
   const [winnerPick, setWinnerPick] = useState<string>(initialWinner);
+  const [challengePick, setChallengePick] = useState<string>(initialChallenge);
 
-  const fifthTotal = Object.values(fifthAlloc).reduce((s, v) => s + v, 0);
-  const fourthTotal = Object.values(fourthAlloc).reduce((s, v) => s + v, 0);
+  const positions = players.map((_, i) => i + 1); // 1st … last, one slot per castaway left
+  const placementsFilled = positions.filter((n) => placements[n]).length;
 
-  function setFifth(pid: string, value: number) {
-    if (value < 0) return;
-    const newTotal = fifthTotal - (fifthAlloc[pid] || 0) + value;
-    if (newTotal > 10) return;
-    setFifthAlloc({ ...fifthAlloc, [pid]: value });
-  }
-  function setFourth(pid: string, value: number) {
-    if (value < 0) return;
-    const newTotal = fourthTotal - (fourthAlloc[pid] || 0) + value;
-    if (newTotal > 10) return;
-    setFourthAlloc({ ...fourthAlloc, [pid]: value });
-  }
-  function toggleFinalThree(pid: string) {
-    if (finalThree.includes(pid)) {
-      setFinalThree(finalThree.filter((x) => x !== pid));
-    } else if (finalThree.length < 3) {
-      setFinalThree([...finalThree, pid]);
-    }
+  function setPlacement(position: number, playerId: string) {
+    setPlacements((prev) => {
+      const next = { ...prev };
+      // A castaway can only sit in one slot
+      for (const [pos, pid] of Object.entries(next)) {
+        if (pid === playerId) delete next[Number(pos)];
+      }
+      if (playerId) next[position] = playerId;
+      else delete next[position];
+      return next;
+    });
   }
 
   function setAllocation(playerId: string, value: number) {
@@ -97,12 +95,12 @@ export default function PredictionsForm({
 
   async function handleSubmit() {
     if (isFinale) {
-      if (fifthTotal !== 10) {
-        setError("5th place must total 10 points");
+      if (placementsFilled !== positions.length) {
+        setError("Fill in every placement");
         return;
       }
-      if (fourthTotal !== 10) {
-        setError("4th place must total 10 points");
+      if (!winnerPick) {
+        setError("Pick your Sole Survivor");
         return;
       }
     } else if (totalAllocated !== 10) {
@@ -152,14 +150,12 @@ export default function PredictionsForm({
           body: JSON.stringify({
             league_id: leagueId,
             episode_id: episodeId,
-            fifth_place: Object.entries(fifthAlloc)
-              .filter(([, v]) => v > 0)
-              .map(([player_id, points_allocated]) => ({ player_id, points_allocated })),
-            fourth_place: Object.entries(fourthAlloc)
-              .filter(([, v]) => v > 0)
-              .map(([player_id, points_allocated]) => ({ player_id, points_allocated })),
-            final_three: finalThree,
+            placements: Object.entries(placements).map(([position, player_id]) => ({
+              player_id,
+              position: Number(position),
+            })),
             winner: winnerPick || null,
+            final_challenge: challengePick || null,
           }),
         })
       );
@@ -329,48 +325,39 @@ export default function PredictionsForm({
       {/* Finale Predictions */}
       {isFinale && (
         <>
-          <FinaleAllocationCard
-            title="5th Place Prediction"
-            description="Allocate 10 points across players you think will be voted out in 5th place."
-            players={players}
-            alloc={fifthAlloc}
-            total={fifthTotal}
-            onChange={setFifth}
-          />
-          <FinaleAllocationCard
-            title="4th Place Prediction"
-            description="Allocate 10 points across players you think will be voted out in 4th place."
-            players={players}
-            alloc={fourthAlloc}
-            total={fourthTotal}
-            onChange={setFourth}
-          />
-
-          {/* Final 3 Picks */}
+          {/* Placement chart */}
           <div className="card">
-            <h2 className="section-title mb-1">Final 3 Picks</h2>
+            <h2 className="section-title mb-1">🏝️ Placement Chart</h2>
             <p className="text-xs text-text-muted mb-3">
-              Pick up to 3 players you think will be in the Final Tribal Council. Worth{" "}
-              <strong className="text-accent-gold">2 pts</strong> for each correct ({finalThree.length}/3 selected).
+              Rank everyone still in the game — 1st through {ordinal(positions.length)}. Worth{" "}
+              <strong className="text-accent-gold">{placementPoints} pts</strong> for each placement
+              you get exactly right ({placementsFilled}/{positions.length} filled).
             </p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-              {players.map((p) => {
-                const selected = finalThree.includes(p.id);
-                const disabled = !selected && finalThree.length >= 3;
+            <div className="space-y-2">
+              {positions.map((position) => {
+                const chosen = placements[position] || "";
                 return (
-                  <label
-                    key={p.id}
-                    className={`flex items-center gap-2 p-1.5 rounded ${disabled ? "opacity-40 cursor-not-allowed" : "cursor-pointer hover:bg-bg-surface"}`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selected}
-                      onChange={() => toggleFinalThree(p.id)}
-                      disabled={disabled}
-                      className="accent-accent-gold"
-                    />
-                    <span className="text-sm text-text-primary">{p.name}</span>
-                  </label>
+                  <div key={position} className="flex items-center gap-3">
+                    <span
+                      className={`w-12 shrink-0 text-sm font-bold ${
+                        position === 1 ? "text-accent-gold" : "text-text-muted"
+                      }`}
+                    >
+                      {ordinal(position)}
+                    </span>
+                    <select
+                      className="input text-sm flex-1"
+                      value={chosen}
+                      onChange={(e) => setPlacement(position, e.target.value)}
+                    >
+                      <option value="">— Pick a castaway —</option>
+                      {players.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 );
               })}
             </div>
@@ -378,9 +365,10 @@ export default function PredictionsForm({
 
           {/* Winner Pick */}
           <div className="card">
-            <h2 className="section-title mb-1">Sole Survivor</h2>
+            <h2 className="section-title mb-1">👑 Sole Survivor</h2>
             <p className="text-xs text-text-muted mb-3">
-              Pick the winner. Worth <strong className="text-accent-gold">5 pts</strong> if correct.
+              Your winner vote. Worth <strong className="text-accent-gold">{winnerPoints} pts</strong>{" "}
+              if correct — on top of the placement points.
             </p>
             <select
               className="input text-sm"
@@ -394,107 +382,40 @@ export default function PredictionsForm({
             </select>
           </div>
 
+          {/* Final Challenge */}
+          <div className="card">
+            <h2 className="section-title mb-1">🔥 Final Immunity Challenge</h2>
+            <p className="text-xs text-text-muted mb-3">
+              Who wins the final immunity challenge? Worth{" "}
+              <strong className="text-accent-gold">{finalChallengePoints} pts</strong> if correct.
+            </p>
+            <select
+              className="input text-sm"
+              value={challengePick}
+              onChange={(e) => setChallengePick(e.target.value)}
+            >
+              <option value="">— No pick —</option>
+              {players.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          </div>
+
           <button
             onClick={handleSubmit}
-            disabled={loading || fifthTotal !== 10 || fourthTotal !== 10}
+            disabled={loading || placementsFilled !== positions.length || !winnerPick}
             className="btn-primary w-full disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {loading
               ? "Casting your vote..."
-              : fifthTotal !== 10
-              ? `Allocate ${10 - fifthTotal} more point${10 - fifthTotal !== 1 ? "s" : ""} on 5th place`
-              : fourthTotal !== 10
-              ? `Allocate ${10 - fourthTotal} more point${10 - fourthTotal !== 1 ? "s" : ""} on 4th place`
+              : placementsFilled !== positions.length
+              ? `Fill ${positions.length - placementsFilled} more placement${positions.length - placementsFilled !== 1 ? "s" : ""}`
+              : !winnerPick
+              ? "Pick your Sole Survivor"
               : "Cast Your Finale Picks 🏆"}
           </button>
         </>
       )}
-    </div>
-  );
-}
-
-function FinaleAllocationCard({
-  title,
-  description,
-  players,
-  alloc,
-  total,
-  onChange,
-}: {
-  title: string;
-  description: string;
-  players: Player[];
-  alloc: Record<string, number>;
-  total: number;
-  onChange: (pid: string, value: number) => void;
-}) {
-  const remaining = 10 - total;
-  return (
-    <div className="card">
-      <div className="flex items-center justify-between mb-1">
-        <h2 className="section-title mb-0">{title}</h2>
-        <div
-          className={`text-sm font-bold tabular-nums px-3 py-1 rounded-full border ${
-            total === 10
-              ? "text-green-400 border-green-700/40 bg-green-900/20"
-              : "text-accent-orange border-accent-orange/30 bg-accent-orange/5"
-          }`}
-        >
-          {total} / 10 pts
-        </div>
-      </div>
-      <p className="text-xs text-text-muted mb-4">{description}</p>
-      <div className="w-full h-1.5 bg-bg-surface rounded-full mb-5 overflow-hidden">
-        <div
-          className="h-full rounded-full transition-all duration-200"
-          style={{
-            width: `${Math.min(100, (total / 10) * 100)}%`,
-            background:
-              total === 10
-                ? "linear-gradient(90deg, #22c55e, #16a34a)"
-                : "linear-gradient(90deg, #ff6a00, #c9a84c)",
-          }}
-        />
-      </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        {players.map((player) => {
-          const v = alloc[player.id] || 0;
-          return (
-            <div
-              key={player.id}
-              className={`flex items-center justify-between p-3 rounded-lg border transition-colors ${
-                v > 0 ? "border-accent-orange/40 bg-accent-orange/5" : "border-border bg-bg-surface"
-              }`}
-            >
-              <div className="min-w-0 mr-3">
-                <p className="text-sm font-medium text-text-primary truncate">{player.name}</p>
-                {player.tribe && <p className="text-xs text-text-muted">{player.tribe}</p>}
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onChange(player.id, Math.max(0, v - 1))}
-                  disabled={v === 0}
-                  className="w-7 h-7 rounded border border-border bg-bg-card text-text-primary hover:border-accent-orange transition-colors text-sm font-bold disabled:opacity-30"
-                >
-                  −
-                </button>
-                <span className={`w-6 text-center font-bold text-sm tabular-nums ${v > 0 ? "text-accent-orange" : "text-text-muted"}`}>
-                  {v}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onChange(player.id, Math.min(10, v + 1))}
-                  disabled={remaining === 0}
-                  className="w-7 h-7 rounded border border-border bg-bg-card text-text-primary hover:border-accent-orange transition-colors text-sm font-bold disabled:opacity-30"
-                >
-                  +
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
     </div>
   );
 }

@@ -17,6 +17,7 @@ import {
 import { hasTitlePick, hasWeeklyPredictions } from "@/lib/league-format";
 import TitlePickCard from "./TitlePickCard";
 import { getScoringValues } from "@/lib/scoring";
+import { getFinaleSettings } from "@/lib/finale";
 import WinnerPickCard from "./WinnerPickCard";
 import {
   WINNER_PICK_CATEGORY,
@@ -111,7 +112,7 @@ export default async function PredictionsPage({
   const { data: existingFinalePicks } = nextEpisode && (nextEpisode as any).is_finale
     ? await (db as any)
         .from("finale_predictions")
-        .select("pick_type, player_id, points_allocated")
+        .select("pick_type, player_id, position, points_allocated")
         .eq("league_id", leagueId)
         .eq("episode_id", nextEpisode.id)
         .eq("team_id", myTeam.id)
@@ -122,7 +123,7 @@ export default async function PredictionsPage({
   const { data: allEpisodeFinalePicks } = nextEpisode && (nextEpisode as any).is_finale
     ? await (db as any)
         .from("finale_predictions")
-        .select("team_id, pick_type, player_id, points_allocated, points_earned, players(name)")
+        .select("team_id, pick_type, player_id, position, points_allocated, points_earned, players(name)")
         .eq("league_id", leagueId)
         .eq("episode_id", nextEpisode.id)
     : { data: [] };
@@ -191,6 +192,7 @@ export default async function PredictionsPage({
   // Pool-only leagues can still run the title pick on its own
   const standaloneTitlePick = !weeklyEnabled && hasTitlePick(league);
   const titlePickPoints = getScoringValues(league.scoring_config).EPISODE_TITLE_SPEAKER;
+  const finaleSettings = getFinaleSettings(league.scoring_config);
 
   // Sole Survivor pick (Survivor Pool leagues) — open until the commissioner closes it
   const winnerPickEnabled = isWinnerPickEnabled(league);
@@ -363,6 +365,9 @@ export default async function PredictionsPage({
               }
               isFinale={(nextEpisode as any).is_finale ?? false}
               existingFinalePicks={(existingFinalePicks as any) || []}
+              placementPoints={finaleSettings.placementPoints}
+              winnerPoints={finaleSettings.winnerPoints}
+              finalChallengePoints={finaleSettings.finalChallengePoints}
             />
           )}
 
