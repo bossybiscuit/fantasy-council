@@ -46,11 +46,6 @@ export default function AdminScoringForm({
     return a.name.localeCompare(b.name);
   });
 
-  // Everyone who made the finale: still in the game, plus anyone already placed there
-  const finalePlayers = allSeasonPlayers.filter(
-    (p) => p.is_active || Object.values(finalPlacements).includes(p.id)
-  );
-
   const selectedEpisode = episodes.find((e) => e.id === selectedEpisodeId);
   const selectedSeason = seasons.find((s) => s.id === selectedSeasonId);
   const lastScoredEp = [...currentSeasonEpisodes]
@@ -121,6 +116,11 @@ export default function AdminScoringForm({
   // Finale finish order: position (1 = winner) → player id
   const [finalPlacements, setFinalPlacements] = useState<Record<number, string>>({});
   const [finalChallengeWinner, setFinalChallengeWinner] = useState("");
+
+  // Everyone who made the finale: still in the game, plus anyone already placed there
+  const finalePlayers = allSeasonPlayers.filter(
+    (p) => p.is_active || Object.values(finalPlacements).includes(p.id)
+  );
 
   function setPlacement(position: number, playerId: string) {
     setFinalPlacements((prev) => {
